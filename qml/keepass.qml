@@ -136,9 +136,12 @@ KeyboardLayout {
     property string pickPath: ""
     property var pickListing: ({})
     property var pickItems: []
+    // Fichiers et dossiers cachés (nom commençant par un point).
+    property bool pickHidden: false
     function openPicker(p) {
         mode = "pick"; typing = false; editing = ""; statusMessage = ""
-        daemon.typedCall("ListDir", [{ "type": "s", "value": p }], function(json) {
+        daemon.typedCall("ListFolder", [{ "type": "s", "value": p }, { "type": "s", "value": "kdbx" },
+                                        { "type": "b", "value": pickHidden }], function(json) {
             var r = {}
             try { r = JSON.parse(json) } catch (e) {}
             pickListing = r
@@ -1578,6 +1581,25 @@ KeyboardLayout {
                         textFormat: Text.PlainText
                         color: modelData.kind === "file" ? Theme.highlightColor : Theme.primaryColor
                         text: modelData.kind === "up" ? root.t("Parent folder") : modelData.name
+                    }
+                }
+                footer: BackgroundItem {
+                    width: pickList.width
+                    height: root.unit * 0.85
+                    onClicked: { root.pickHidden = !root.pickHidden; root.openPicker(root.pickPath) }
+                    Icon {
+                        id: hiddenIcon
+                        anchors { left: parent.left; leftMargin: Theme.paddingMedium; verticalCenter: parent.verticalCenter }
+                        source: "image://theme/icon-m-file-other"
+                        color: Theme.secondaryColor
+                    }
+                    Label {
+                        anchors { left: hiddenIcon.right; leftMargin: Theme.paddingMedium; right: parent.right
+                                  rightMargin: Theme.paddingMedium; verticalCenter: parent.verticalCenter }
+                        truncationMode: TruncationMode.Fade
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.secondaryColor
+                        text: root.pickHidden ? root.t("Hide hidden files") : root.t("Show hidden files")
                     }
                 }
                 Label {

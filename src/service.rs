@@ -182,7 +182,7 @@ impl Which {
 
 /// Contenu d'un dossier pour les sélecteurs de fichiers des Paramètres (voir `ListFiles`).
 /// Dossier par défaut : celui de la base des mots de passe, sinon le dossier personnel.
-fn list_files_json(path: &str, kind: &str, current_db: &std::path::Path) -> String {
+fn list_files_json(path: &str, kind: &str, hidden: bool, current_db: &std::path::Path) -> String {
     let home = crate::config::home();
     let mut dir = if path.is_empty() {
         current_db.parent().filter(|p| p.is_dir()).map(|p| p.to_path_buf()).unwrap_or_else(|| home.clone())
@@ -199,7 +199,7 @@ fn list_files_json(path: &str, kind: &str, current_db: &std::path::Path) -> Stri
     if let Ok(rd) = read {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') {
+            if !hidden && name.starts_with('.') {
                 continue;
             }
             let p = e.path();
@@ -274,7 +274,18 @@ impl Service {
             if allowed.iter().any(|a| *a == exe) || (settings_ok && settings.iter().any(|a| *a == exe)) {
                 return Ok(());
             }
-            eprintln!("appel refusé depuis {}", exe.display());
+            // Sans surcharge du service (celle de FUTO par exemple), le clavier est lancé par
+            // « invoker » : son exécutable est alors un booster, commun à d'autres applications.
+            // On le reconnaît à sa ligne de commande et au nom D-Bus du serveur de clavier, qu'un
+            // seul processus peut détenir.
+            if boosted_caller(&exe, argv0(pid).as_deref(), &allowed) {
+                if let Ok(name) = zbus::names::BusName::try_from(KEYBOARD_BUS_NAME) {
+                    if dbus.get_connection_unix_process_id(name).await.ok() == Some(pid) {
+                        return Ok(());
+                    }
+                }
+            }
+            log_error(&format!("appel refusé depuis {}", exe.display()));
             return Err(fdo::Error::AccessDenied(format!("caller not allowed: {}", exe.display())));
         }
         // L'application Paramètres tourne avec le groupe effectif « privileged » (binaire setgid) :
@@ -283,7 +294,7 @@ impl Service {
         if settings_ok && privileged_settings_process(pid, &settings) {
             return Ok(());
         }
-        eprintln!("appel refusé depuis le processus {pid}");
+        log_error(&format!("appel refusé depuis le processus {pid}"));
         Err(fdo::Error::AccessDenied("caller process not allowed".into()))
     }
 }
@@ -306,10 +317,27 @@ fn privileged_settings_process(pid: u32, settings: &[PathBuf]) -> bool {
     if egid != Some(gid) {
         return false;
     }
-    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
-    let argv0 = cmdline.split(|b| *b == 0).next().unwrap_or_default();
-    let argv0 = std::path::Path::new(std::str::from_utf8(argv0).unwrap_or(""));
-    settings.iter().any(|a| a == argv0)
+    let Some(argv0) = argv0(pid) else { return false };
+    settings.iter().any(|a| *a == argv0)
+}
+
+/// Nom D-Bus du serveur de clavier (maliit-server.service, `BusName=`).
+const KEYBOARD_BUS_NAME: &str = "org.maliit.server";
+/// Dossier des boosters de mapplauncherd.
+const BOOSTER_DIR: &str = "/usr/libexec/mapplauncherd";
+
+/// Premier argument de la ligne de commande du processus.
+fn argv0(pid: u32) -> Option<PathBuf> {
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let argv0 = cmdline.split(|b| *b == 0).next()?;
+    Some(PathBuf::from(std::str::from_utf8(argv0).ok()?))
+}
+
+/// Processus lancé par un booster pour un des exécutables autorisés.
+fn boosted_caller(exe: &std::path::Path, argv0: Option<&std::path::Path>, allowed: &[PathBuf]) -> bool {
+    let booster = exe.parent() == Some(std::path::Path::new(BOOSTER_DIR))
+        && exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("booster-"));
+    booster && argv0.is_some_and(|a| allowed.iter().any(|x| x == a))
 }
 
 /// Consigne une erreur (jamais de secret) dans le journal et dans `errors.log`.
@@ -680,7 +708,7 @@ impl Service {
     ) -> fdo::Result<String> {
         self.check_caller(&hdr, conn, true).await?;
         let current = self.shared.lock().unwrap().cfg.database.clone();
-        Ok(list_files_json(&path, "kdbx", &current))
+        Ok(list_files_json(&path, "kdbx", false, &current))
     }
 
     /// Comme `ListDir`, pour un type de fichier : "kdbx" (bases), "key" (fichiers clés : tout
@@ -694,7 +722,22 @@ impl Service {
     ) -> fdo::Result<String> {
         self.check_caller(&hdr, conn, true).await?;
         let current = self.shared.lock().unwrap().cfg.database.clone();
-        Ok(list_files_json(&path, &kind, &current))
+        Ok(list_files_json(&path, &kind, false, &current))
+    }
+
+    /// Comme `ListFiles`, avec au choix les fichiers et dossiers cachés (nom commençant par
+    /// un point).
+    async fn list_folder(
+        &self,
+        path: String,
+        kind: String,
+        hidden: bool,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<String> {
+        self.check_caller(&hdr, conn, true).await?;
+        let current = self.shared.lock().unwrap().cfg.database.clone();
+        Ok(list_files_json(&path, &kind, hidden, &current))
     }
 
     /// Fichier clé de la base des mots de passe (`target` = "main") ou de la base des codes
@@ -1439,4 +1482,42 @@ pub fn spawn_screen_lock_listener(shared: Shared, conn: zbus::blocking::Connecti
             eprintln!("écoute de la mise en veille indisponible : {e}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn hidden_entries_are_listed_on_request() {
+        let dir = std::env::temp_dir().join(format!("kpx-list-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".secret")).unwrap();
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join(".hidden.kdbx"), b"").unwrap();
+        std::fs::write(dir.join("base.kdbx"), b"").unwrap();
+        let list = |hidden| -> serde_json::Value {
+            serde_json::from_str(&list_files_json(dir.to_str().unwrap(), "kdbx", hidden, Path::new(""))).unwrap()
+        };
+        let shown = list(false);
+        assert_eq!(shown["dirs"], json!(["docs"]));
+        assert_eq!(shown["files"], json!(["base.kdbx"]));
+        let all = list(true);
+        assert_eq!(all["dirs"], json!([".secret", "docs"]));
+        assert_eq!(all["files"], json!([".hidden.kdbx", "base.kdbx"]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn boosted_keyboard_is_recognised() {
+        let allowed = vec![PathBuf::from("/usr/bin/maliit-server")];
+        let booster = Path::new("/usr/libexec/mapplauncherd/booster-qt5");
+        assert!(boosted_caller(booster, Some(Path::new("/usr/bin/maliit-server")), &allowed));
+        // Autre application lancée par le même booster.
+        assert!(!boosted_caller(booster, Some(Path::new("/usr/bin/harbour-other")), &allowed));
+        assert!(!boosted_caller(booster, None, &allowed));
+        // Exécutable ordinaire qui se fait passer pour le clavier par sa ligne de commande.
+        assert!(!boosted_caller(Path::new("/usr/bin/python3"), Some(Path::new("/usr/bin/maliit-server")), &allowed));
+        assert!(!boosted_caller(Path::new("/home/u/mapplauncherd/booster-qt5"), Some(Path::new("/usr/bin/maliit-server")), &allowed));
+    }
 }

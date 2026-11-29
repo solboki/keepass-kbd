@@ -5,6 +5,19 @@ incompatible change → `major`. Bump with `scripts/bump-version.sh patch|minor|
 after listing the changes under “Unreleased”.
 
 ## [Unreleased]
+
+## [1.1.4] - 2026-11-29
+### Added
+- File pickers (in the keyboard and in Settings) can show hidden files and folders, whose names
+  start with a dot: “Show hidden files” at the end of the list in the keyboard, in the pull-down
+  menu in Settings.
+### Fixed
+- Without FUTO Keyboard installed, unlocking always failed with “service unavailable” (#2). The
+  stock `maliit-server` unit starts the keyboard through `invoker`, so its executable is a
+  mapplauncherd booster and the service refused it as an unknown caller (FUTO overrides the unit and
+  starts the binary directly, which hid the problem). A booster-launched keyboard is now recognised
+  by its command line and by owning the `org.maliit.server` bus name.
+- Refused callers are now written to `~/.local/share/keepass-kbd/errors.log`, readable without root.
 ### Changed
 - The RPMs are now built by GitHub Actions (`.github/workflows/build.yml`): tests and the three
   packages on every push, and on a `vX.Y.Z` tag the packages are attached to the release. Outside

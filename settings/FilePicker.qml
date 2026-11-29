@@ -18,11 +18,14 @@ Page {
     property string path: ""
     property var listing: ({})
     property var items: []
+    // Fichiers et dossiers cachés (nom commençant par un point).
+    property bool showHidden: false
     readonly property string lang: S.lang(Qt.locale().name)
     function t(key, arg) { return S.tr(lang, key, arg) }
 
     function open(p) {
-        daemon.typedCall("ListFiles", [{ "type": "s", "value": p }, { "type": "s", "value": kind }], function(json) {
+        daemon.typedCall("ListFolder", [{ "type": "s", "value": p }, { "type": "s", "value": kind },
+                                        { "type": "b", "value": showHidden }], function(json) {
             var r = {}
             try { r = JSON.parse(json) } catch (e) {}
             picker.listing = r
@@ -98,6 +101,10 @@ Page {
                 visible: picker.allowNone
                 text: picker.t("No key file")
                 onClicked: picker.pick("")
+            }
+            MenuItem {
+                text: picker.showHidden ? picker.t("Hide hidden files") : picker.t("Show hidden files")
+                onClicked: { picker.showHidden = !picker.showHidden; picker.open(picker.path) }
             }
             MenuItem {
                 text: picker.t("Home folder")
