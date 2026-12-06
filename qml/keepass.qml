@@ -95,6 +95,7 @@ KeyboardLayout {
         showGenerated = false
         masterCursor = -1; titleCursor = -1; userCursor = -1; urlCursor = -1
         generated = ""
+        saveTarget = null
         saveTitle = ""; saveUser = ""; saveUrl = ""
         otpInput = ""; otpCursor = -1; otpPreview = null; showOtpKey = false; imageItems = []
         autofill.stop()
@@ -171,7 +172,8 @@ KeyboardLayout {
     // Dernière disposition utilisée avant KeePass (FUTO en général).
     property int previousIndex: -1
 
-    function backToKeyboard() {
+    // explicit : demandé par le bouton clavier (sinon : fermeture du clavier, après une saisie…).
+    function backToKeyboard(explicit) {
         clearSecrets()
         typing = false
         // Ouverte depuis le pavé numérique (touche KeePass) : y revenir d'abord, le
@@ -193,8 +195,11 @@ KeyboardLayout {
                 return
             }
         }
-        if (typeof canvas.switchToPreviousCharacterLayout === "function")
-            canvas.switchToPreviousCharacterLayout()
+        // Aucune autre disposition activée (FUTO désinstallé par exemple) : rien vers quoi revenir,
+        // le clavier KeePass ne sait pas écrire dans l'application. Ouvrir le choix des claviers.
+        if (explicit !== true) return
+        statusMessage = t("No other keyboard is enabled: enable one in Settings › Text input")
+        settingsUi.call("showPage", ["system_settings/system/text_input"])
     }
 
     function refreshStatus() {
@@ -480,7 +485,42 @@ KeyboardLayout {
         return out
     }
 
+    // Entrée existante du site (choisie ou suggérée) : un changement de mot de passe la met à
+    // jour au lieu de créer une entrée.
+    property var saveTarget: null
+
+    function saveDone(json) {
+        busyText = ""
+        var r = {}
+        try { r = JSON.parse(json) } catch (e) {}
+        if (r.ok) {
+            clearSecrets()
+            mode = "list"; typing = false; editing = ""
+            statusMessage = ""
+            // La notification système confirme : retour à la disposition
+            // précédente (FUTO) et fermeture du clavier.
+            backToKeyboard()
+            MInputMethodQuick.userHide()
+        } else {
+            statusMessage = r.error || t("save failed")
+        }
+    }
+
+    // Mise à jour après le délai de rétractation. Le mot de passe est déjà saisi dans la page :
+    // si le clavier est quitté pendant le délai, la mise à jour est faite aussitôt (jamais perdue).
+    function updateEntry() {
+        if (!saveTarget || generated.length === 0 || updateRemorse.active) return
+        var id = saveTarget.id, pw = generated
+        updateRemorse.execute(t("Updating “%1”", saveTarget.title || t("(untitled)")), function() {
+            root.busyText = root.t("Saving to the database…")
+            daemon.typedCall("UpdatePassword", [{ "type": "s", "value": id }, { "type": "s", "value": pw }],
+                             function(json) { root.saveDone(json) },
+                             function() { root.busyText = ""; root.statusMessage = root.t("service unavailable") })
+        })
+    }
+
     function saveEntry() {
+        if (updateRemorse.active) return
         if (generated.length === 0 || saveTitle.trim().length === 0) {
             statusMessage = t("title is required")
             return
@@ -491,22 +531,8 @@ KeyboardLayout {
                              { "type": "s", "value": saveUser },
                              { "type": "s", "value": generated },
                              { "type": "s", "value": saveUrl.trim() }],
-                         function(json) {
-                             busyText = ""
-                             var r = {}
-                             try { r = JSON.parse(json) } catch (e) {}
-                             if (r.ok) {
-                                 clearSecrets()
-                                 mode = "list"; typing = false; editing = ""
-                                 statusMessage = ""
-                                 // La notification système confirme : retour à la disposition
-                                 // précédente (FUTO) et fermeture du clavier.
-                                 backToKeyboard()
-                                 MInputMethodQuick.userHide()
-                             } else {
-                                 statusMessage = r.error || t("save failed")
-                             }
-                         }, function() { busyText = ""; statusMessage = t("service unavailable") })
+                         function(json) { saveDone(json) },
+                         function() { busyText = ""; statusMessage = t("service unavailable") })
     }
 
     // ── Édition au curseur (mot de passe maître, titre, identifiant, URL) ──
@@ -631,15 +657,17 @@ KeyboardLayout {
     function openSaveForm() {
         statusMessage = ""
         mode = "save"
+        saveTarget = selected ? selected : (suggestions.length > 0 ? bestSuggestion() : null)
+        if (!saveTarget) saveTarget = null
         if (saveUrl === "" && origin !== "") saveUrl = origin
         if (saveUser === "") saveUser = pageUsername()
         typing = false; editing = ""
         if (saveTitle === "" && origin !== "") {
             daemon.typedCall("SuggestTitle", [{ "type": "s", "value": origin }], function(t) {
                 if (root.saveTitle === "") root.saveTitle = String(t || "")
-                if (root.saveTitle === "") root.startEditing("title")
-            }, function() { root.startEditing("title") })
-        } else if (saveTitle === "") {
+                if (root.saveTitle === "" && !root.saveTarget) root.startEditing("title")
+            }, function() { if (!root.saveTarget) root.startEditing("title") })
+        } else if (saveTitle === "" && !saveTarget) {
             startEditing("title")
         }
     }
@@ -691,6 +719,15 @@ KeyboardLayout {
         otpInput = c; otpCursor = -1
         typing = false
         updateOtpPreview()
+    }
+
+    // Le clavier ne peut pas afficher l'appareil photo : la page de scan des Paramètres s'ouvre
+    // directement sur l'entrée choisie ici, le service lui transmettant la demande.
+    function scanWithCamera() {
+        var id = otpEntry && otpEntry.id ? String(otpEntry.id) : ""
+        daemon.typedCall("RequestOtpScan", [{ "type": "s", "value": id }], function() {
+            settingsUi.call("showPage", ["system_settings/system/text_input/keepass_kbd"])
+        }, function() { root.statusMessage = root.t("service unavailable") })
     }
 
     function openImages() {
@@ -793,6 +830,7 @@ KeyboardLayout {
                 root.refreshStatus()
             } else {
                 root.previousIndex = canvas.activeIndex
+                if (updateRemorse.active) updateRemorse.trigger()
                 root.clearSecrets()
             }
         }
@@ -822,6 +860,7 @@ KeyboardLayout {
         interval: 700
         onTriggered: {
             if (MInputMethodQuick.active) return
+            if (updateRemorse.active) updateRemorse.trigger()
             root.clearSecrets()
             root.trackedUsername = ""
             root.typing = false
@@ -853,6 +892,14 @@ KeyboardLayout {
             }
         }
 
+        // Délai de rétractation standard de Sailfish, en haut du clavier.
+        RemorsePopup {
+            id: updateRemorse
+            width: parent.width
+            z: 10
+            cancelText: root.t("Tap to cancel")
+        }
+
         // ── Barre du haut ─────────────────────────────────────────────
         Item {
             id: header
@@ -865,7 +912,7 @@ KeyboardLayout {
                 width: root.unit * 1.15; height: root.unit * 0.8
                 iconSource: "image://theme/icon-m-keyboard"
                 flat: true
-                onClicked: root.backToKeyboard()
+                onClicked: root.backToKeyboard(true)
             }
             Row {
                 anchors { left: abcButton.right; leftMargin: Theme.paddingMedium; right: rightButtons.left
@@ -937,7 +984,10 @@ KeyboardLayout {
                             root.mode = "list"; root.typing = false; root.editing = ""
                         }
                         else if (root.mode === "list") { root.mode = "generate"; root.typing = false; root.generate() }
-                        else { root.clearSecrets(); root.mode = "list"; root.typing = false; root.editing = "" }
+                        else {
+                            if (updateRemorse.active) updateRemorse.cancel()
+                            root.clearSecrets(); root.mode = "list"; root.typing = false; root.editing = ""
+                        }
                     }
                 }
                 KpxButton {
@@ -1343,6 +1393,19 @@ KeyboardLayout {
                         readOnly: true
                         onSecretToggled: root.showGenerated = !root.showGenerated
                     }
+                    // Champ de confirmation de la page (changement ou création de mot de passe) :
+                    // on y pose le curseur, puis ce bouton y insère le même mot de passe.
+                    KpxButton {
+                        width: parent.width
+                        height: root.unit * 0.8
+                        iconSource: "image://theme/icon-m-keys"
+                        text: root.t("Insert the password again")
+                        active: root.generated.length > 0
+                        onClicked: {
+                            root.commit(root.generated)
+                            root.statusMessage = root.t("Password inserted")
+                        }
+                    }
                     KpxLineField {
                         id: urlField
                         width: parent.width
@@ -1356,12 +1419,22 @@ KeyboardLayout {
                     }
                     Item { width: 1; height: Theme.paddingSmall }
                     KpxButton {
+                        visible: root.saveTarget !== null
+                        width: parent.width
+                        height: root.unit * 0.9
+                        iconSource: "image://theme/icon-m-refresh"
+                        text: root.saveTarget ? root.t("Update “%1”", root.saveTarget.title || root.t("(untitled)")) : ""
+                        highlighted: true
+                        active: root.generated.length > 0 && root.busyText === "" && !updateRemorse.active
+                        onClicked: root.updateEntry()
+                    }
+                    KpxButton {
                         width: parent.width
                         height: root.unit * 0.9
                         iconSource: "image://theme/icon-m-acknowledge"
-                        text: root.t("Save to KeePass")
-                        highlighted: true
-                        active: root.saveTitle.trim().length > 0 && root.busyText === ""
+                        text: root.saveTarget !== null ? root.t("Save as a new entry") : root.t("Save to KeePass")
+                        highlighted: root.saveTarget === null
+                        active: root.saveTitle.trim().length > 0 && root.busyText === "" && !updateRemorse.active
                         onClicked: root.saveEntry()
                     }
                 }
@@ -1405,16 +1478,22 @@ KeyboardLayout {
                         height: root.unit * 0.8
                         spacing: Theme.paddingSmall
                         KpxButton {
-                            width: (parent.width - parent.spacing) / 2; height: parent.height
+                            width: (parent.width - 2 * parent.spacing) / 3; height: parent.height
                             iconSource: "image://theme/icon-m-clipboard"
                             text: root.t("Paste")
                             onClicked: root.pasteOtp()
                         }
                         KpxButton {
-                            width: (parent.width - parent.spacing) / 2; height: parent.height
+                            width: (parent.width - 2 * parent.spacing) / 3; height: parent.height
                             iconSource: "image://theme/icon-m-image"
                             text: root.t("Screenshot")
                             onClicked: root.openImages()
+                        }
+                        KpxButton {
+                            width: (parent.width - 2 * parent.spacing) / 3; height: parent.height
+                            iconSource: "image://theme/icon-m-camera"
+                            text: root.t("Camera")
+                            onClicked: root.scanWithCamera()
                         }
                     }
                     // Aperçu : émetteur, compte et code actuel, ou l'erreur.

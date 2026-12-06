@@ -6,6 +6,30 @@ after listing the changes under “Unreleased”.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+### Added
+- Password change on a site: when the site already has an entry, the save form offers
+  “Update “title”” — the generated password replaces the entry's password (the old one stays in
+  the entry history) after the standard Sailfish remorse delay, shown at the top of the keyboard.
+  “Save as a new entry” remains available. New D-Bus method `UpdatePassword`.
+- “Insert the password again” in the save form: after “Use”, put the cursor in the page's
+  confirmation field and tap it to type the same generated password there (password change and
+  sign-up forms that ask for the new password twice).
+- “Camera” button in the keyboard's one-time code form: opens the Settings camera scan directly
+  for the entry chosen in the keyboard (new D-Bus methods `RequestOtpScan` and
+  `TakeOtpScanRequest`; the request expires after two minutes).
+### Fixed
+- The keyboard button of the KeePass layout did nothing when no other layout was enabled (FUTO
+  uninstalled, for example), so no keyboard could type in the app, including the search field of
+  Settings › One-time codes. It now says so and opens Settings › Text input to enable one.
+- Settings › One-time codes: the keyboard closed after each letter typed in the search field
+  (the field was in the list header, rebuilt on every keystroke); it now stays above the list.
+- The camera scan preview was rotated by 90°.
+- Every save was refused (“rewriting would lose or alter database elements (IconID: 25→20)”) in
+  databases where entries or groups have a custom icon: KeePassXC and KeePassDX also write a
+  fallback standard icon there, which the KeePass library drops (the custom icon is kept). This
+  loss is now accepted, only when the missing IconID are exactly those beside a custom icon.
+
 ## [1.1.4] - 2026-11-29
 ### Added
 - File pickers (in the keyboard and in Settings) can show hidden files and folders, whose names

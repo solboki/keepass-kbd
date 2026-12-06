@@ -95,6 +95,7 @@ fn daemon(args: &[String], cfg_path: &std::path::Path) -> Result<(), String> {
         last_stat: None,
         message: String::new(),
         usage: service::load_usage(),
+        scan_request: None,
         otp_vault: None,
         otp_unlocked_at: None,
         otp_last_stat: None,

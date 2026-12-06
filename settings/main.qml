@@ -154,7 +154,41 @@ Page {
         function changed() { page.reload() }
     }
 
-    Component.onCompleted: reload()
+    Component.onCompleted: { reload(); takeScanRequest() }
+
+    // Bouton « Appareil photo » du clavier : le service garde l'entrée choisie dans le clavier,
+    // la page ouvre alors directement le scan du QR code pour cette entrée (ou la liste des
+    // entrées si le clavier n'en avait pas).
+    property var scanRequest: null
+    function takeScanRequest() {
+        daemon.typedCall("TakeOtpScanRequest", [], function(json) {
+            var r = {}
+            try { r = JSON.parse(json) } catch (e) {}
+            if (!r.pending) return
+            page.scanRequest = r
+            scanTimer.restart()
+        }, function() {})
+    }
+    Timer {
+        id: scanTimer
+        interval: 150
+        repeat: true
+        onTriggered: {
+            if (pageStack.busy || !Qt.application.active) return
+            stop()
+            var r = page.scanRequest
+            page.scanRequest = null
+            if (!r) return
+            if (pageStack.currentPage !== page) pageStack.pop(page, PageStackAction.Immediate)
+            pageStack.push(Qt.resolvedUrl("OtpEntriesPage.qml"), { scanEntry: r.entry || null },
+                           r.entry ? PageStackAction.Immediate : PageStackAction.Animated)
+        }
+    }
+    // Paramètres déjà ouverts (jolla-settings reste en mémoire) : demande reprise au retour au premier plan.
+    Connections {
+        target: Qt.application
+        onActiveChanged: if (Qt.application.active) page.takeScanRequest()
+    }
 
     // ── Choix du dossier des nouvelles entrées (target : "main" ou "otp") ──
     Component {

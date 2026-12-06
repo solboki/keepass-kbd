@@ -16,6 +16,30 @@ Page {
     property var entries: []
     property bool locked: false
     property string query: ""
+    // Entrée choisie dans le clavier (bouton « Appareil photo ») : ouvrir son ajout puis le scan.
+    property var scanEntry: null
+    onStatusChanged: {
+        if (status === PageStatus.Active && scanEntry) {
+            var e = scanEntry
+            scanEntry = null
+            cameraTimer.target = pageStack.push(addPage, { entry: e }, PageStackAction.Immediate)
+            cameraTimer.restart()
+        }
+    }
+    // Page d'ajout ouverte : enchaîner sur l'appareil photo dès que la pile est libre.
+    Timer {
+        id: cameraTimer
+        property var target: null
+        interval: 150
+        repeat: true
+        onTriggered: {
+            if (pageStack.busy) return
+            stop()
+            if (target && pageStack.currentPage === target)
+                pageStack.push(Qt.resolvedUrl("OtpCameraPage.qml"), { daemon: daemon, target: target })
+            target = null
+        }
+    }
 
     function refresh() {
         daemon.typedCall("OtpEntries", [{ "type": "s", "value": query }], function(json) {
@@ -40,27 +64,31 @@ Page {
 
     Component.onCompleted: refresh()
 
+    // En-tête et recherche hors de la liste : dans l'en-tête de la liste, le champ perdait le
+    // focus (et le clavier se fermait) à chaque lettre, la liste étant remplacée à chaque frappe.
+    Column {
+        id: headerColumn
+        width: parent.width
+        PageHeader {
+            title: entriesPage.t("One-time codes")
+            description: entriesPage.t("Choose the entry to protect")
+        }
+        SearchField {
+            id: search
+            width: parent.width
+            placeholderText: entriesPage.t("Search")
+            // Champ texte : c'est aussi là qu'on ouvre la disposition KeePass pour déverrouiller.
+            onTextChanged: { entriesPage.query = text; entriesPage.refresh() }
+            EnterKey.iconSource: "image://theme/icon-m-enter-close"
+            EnterKey.onClicked: focus = false
+        }
+    }
+
     SilicaListView {
         id: list
-        anchors.fill: parent
+        anchors { top: headerColumn.bottom; left: parent.left; right: parent.right; bottom: parent.bottom }
+        clip: true
         model: entriesPage.entries
-
-        header: Column {
-            width: list.width
-            PageHeader {
-                title: entriesPage.t("One-time codes")
-                description: entriesPage.t("Choose the entry to protect")
-            }
-            SearchField {
-                id: search
-                width: parent.width
-                placeholderText: entriesPage.t("Search")
-                // Champ texte : c'est aussi là qu'on ouvre la disposition KeePass pour déverrouiller.
-                onTextChanged: { entriesPage.query = text; entriesPage.refresh() }
-                EnterKey.iconSource: "image://theme/icon-m-enter-close"
-                EnterKey.onClicked: focus = false
-            }
-        }
 
         delegate: ListItem {
             contentHeight: Theme.itemSizeMedium

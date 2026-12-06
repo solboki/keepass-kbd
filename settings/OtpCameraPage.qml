@@ -75,7 +75,8 @@ Page {
     VideoOutput {
         anchors.fill: parent
         source: camera
-        autoOrientation: true
+        // Page fixée en portrait : pas d'autoOrientation, qui tournait l'aperçu de 90° dans
+        // les Paramètres (comme l'appareil photo Jolla, orientation par défaut du capteur).
         fillMode: VideoOutput.PreserveAspectCrop
     }
 

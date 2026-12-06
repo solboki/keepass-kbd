@@ -31,6 +31,9 @@ pub struct Inner {
     pub otp_last_stat: Option<(u64, Option<SystemTime>)>,
     pub message: String,
     pub usage: HashMap<String, u64>,
+    /// Scan d'un QR code demandé par le clavier : identifiant de l'entrée ("" = aucune) et
+    /// heure de la demande. La page des Paramètres le reprend à son ouverture.
+    pub scan_request: Option<(Instant, String)>,
 }
 
 pub type Shared = Arc<Mutex<Inner>>;
@@ -1048,6 +1051,34 @@ impl Service {
         }))
     }
 
+    /// Remplace le mot de passe d'une entrée existante (changement de mot de passe sur un
+    /// site) ; l'ancien reste dans l'historique de l'entrée. Écriture en arrière-plan comme
+    /// `AddEntry`. Renvoie {ok:true, pending:true} ou {ok:false, error}.
+    async fn update_password(
+        &self,
+        id: String,
+        password: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<String> {
+        self.check_caller(&hdr, conn, false).await?;
+        let password = Zeroizing::new(password);
+        let title = {
+            let g = self.shared.lock().unwrap();
+            let Some(v) = g.vault.as_ref() else {
+                return Ok(json!({"ok": false, "error": tr("database locked")}).to_string());
+            };
+            match v.summary(&id) {
+                Some(s) => s.title,
+                None => return Ok(json!({"ok": false, "error": tr("entry not found")}).to_string()),
+            }
+        };
+        let done = (tr("KeePass entry updated"), tr1("the password of “%1” was changed", &title));
+        Ok(self.save_in_background(conn, Which::Main, done, move |snap| {
+            crate::vault::prepare_set_password(snap, &id, &password)
+        }))
+    }
+
     /// Analyse un code de double authentification saisi ou collé (clé secrète ou URI otpauth)
     /// pour l'aperçu, sans rien enregistrer. `title` et `username` (ceux de l'entrée) servent
     /// d'étiquette à une clé seule. Renvoie {ok, issuer, account, digits, period, code,
@@ -1242,6 +1273,48 @@ impl Service {
             .map(|s| json!({"id": s.id, "title": s.title, "username": s.username, "has_totp": s.has_totp}))
             .collect();
         Ok(serde_json::to_string(&out).unwrap())
+    }
+
+    /// Le clavier demande à la page des Paramètres d'ouvrir le scan du QR code pour l'entrée
+    /// `entry_id` ("" : choisir l'entrée dans la page). Le clavier ouvre ensuite les Paramètres.
+    async fn request_otp_scan(
+        &self,
+        entry_id: String,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        self.check_caller(&hdr, conn, false).await?;
+        self.shared.lock().unwrap().scan_request = Some((Instant::now(), entry_id));
+        Ok(())
+    }
+
+    /// Reprend la demande de scan laissée par le clavier dans les deux dernières minutes.
+    /// Renvoie {} sans demande, {pending:true, entry:null} sans entrée (ou entrée introuvable),
+    /// sinon {pending:true, entry:{id,title,username,has_totp}}. Jamais de secret.
+    async fn take_otp_scan_request(
+        &self,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> fdo::Result<String> {
+        self.check_caller(&hdr, conn, true).await?;
+        let mut g = self.shared.lock().unwrap();
+        let Some((at, id)) = g.scan_request.take() else { return Ok("{}".into()) };
+        if at.elapsed() > Duration::from_secs(120) {
+            return Ok("{}".into());
+        }
+        let entry = if id.is_empty() {
+            None
+        } else {
+            g.vault.as_ref().and_then(|v| {
+                let mut items: Vec<_> = v.summaries().into_iter().filter(|s| s.id == id).collect();
+                g.enrich(&mut items);
+                items.pop()
+            })
+        };
+        let entry = entry.map_or(serde_json::Value::Null, |s| {
+            json!({"id": s.id, "title": s.title, "username": s.username, "has_totp": s.has_totp})
+        });
+        Ok(json!({"pending": true, "entry": entry}).to_string())
     }
 
     #[zbus(signal)]

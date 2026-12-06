@@ -576,14 +576,56 @@ pub struct Prepared {
 }
 
 /// Différences de balises sans effet, admises lors du test de fidélité.
-fn benign_difference(name: &str, before: usize, resaved_xml: &[u8], version_kdbx4: bool) -> bool {
+fn benign_difference(
+    name: &str,
+    before: usize,
+    after: usize,
+    original_xml: &[u8],
+    resaved_xml: &[u8],
+    version_kdbx4: bool,
+) -> bool {
     match name {
+        // Entrée ou groupe à icône personnalisée : KeePassXC et KeePassDX écrivent aussi une icône
+        // standard de secours, que la bibliothèque ne garde pas (l'icône personnalisée reste).
+        // Admis seulement si les IconID perdus sont exactement ceux de ces éléments.
+        "IconID" => after <= before && before - after == icon_ids_beside_custom_icons(original_xml),
         // Reliquat KDBX 3 : en KDBX 4, l'en-tête est protégé par HMAC et cet élément est ignoré.
         "HeaderHash" => version_kdbx4,
         // Valeur par défaut (vrai) rendue explicite ; admis seulement si aucune valeur « False » n'apparaît.
         "QualityCheck" => before == 0 && !contains(resaved_xml, b"<QualityCheck>False"),
         _ => false,
     }
+}
+
+/// Nombre d'entrées ou de groupes qui ont à la fois une icône personnalisée (CustomIconUUID non
+/// vide) et une icône standard (IconID) : pour chaque CustomIconUUID, on cherche un IconID depuis
+/// l'ouverture de l'élément <Entry> ou <Group> qui le contient.
+fn icon_ids_beside_custom_icons(xml: &[u8]) -> usize {
+    let open = b"<CustomIconUUID>";
+    let mut n = 0;
+    let mut i = 0;
+    while let Some(off) = find(&xml[i..], open) {
+        let p = i + off;
+        i = p + open.len();
+        if xml[i..].starts_with(b"</CustomIconUUID>") {
+            continue;
+        }
+        let start = rfind(&xml[..p], b"<Entry>").max(rfind(&xml[..p], b"<Group>")).unwrap_or(0);
+        let region = &xml[start..p];
+        // Pas d'élément enfant ouvert entre-temps : l'IconID trouvé est bien celui de l'élément.
+        if contains(region, b"<IconID>") && !contains(&region[1..], b"<Entry>") && !contains(&region[1..], b"<Group>") {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn rfind(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).rposition(|w| w == needle)
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -603,7 +645,14 @@ pub fn check_fidelity(raw: &[u8], db: &Database, key: &DatabaseKey) -> Result<()
         .into_iter()
         .filter(|d| {
             let name = d.split(':').next().unwrap_or("");
-            !benign_difference(name, before.get(name).copied().unwrap_or(0), &resaved_xml, kdbx4)
+            !benign_difference(
+                name,
+                before.get(name).copied().unwrap_or(0),
+                after.get(name).copied().unwrap_or(0),
+                &original_xml,
+                &resaved_xml,
+                kdbx4,
+            )
         })
         .collect();
     if !diff.is_empty() {
@@ -731,6 +780,22 @@ pub fn prepare_set_otp(snap: &Snapshot, id: &str, uri: &str, link: Option<&str>)
         if let Some(link) = link {
             tracked.set_unprotected(LINK_FIELD, link);
         }
+    }
+    serialise(modified, &snap.key, id.to_string())
+}
+
+/// Prépare le remplacement du mot de passe d'une entrée. L'état précédent (ancien mot de passe
+/// compris) rejoint l'historique de l'entrée, comme lors d'une modification dans KeePassXC.
+pub fn prepare_set_password(snap: &Snapshot, id: &str, password: &str) -> Result<Prepared, String> {
+    if !snap.fidelity_ok {
+        check_fidelity(&snap.raw, &snap.db, &snap.key)?;
+    }
+    let uuid = uuid::Uuid::parse_str(id).map_err(|_| crate::i18n::tr("entry not found"))?;
+    let mut modified = snap.db.clone();
+    {
+        let mut e = modified.entry_mut(EntryId::from(uuid)).ok_or_else(|| crate::i18n::tr("entry not found"))?;
+        let mut tracked = e.track_changes();
+        tracked.set_protected("Password", password);
     }
     serialise(modified, &snap.key, id.to_string())
 }
@@ -897,6 +962,33 @@ mod tests {
         assert!(prepare_set_otp(&snap, "00000000-0000-0000-0000-000000000000", uri, None).is_err());
     }
 
+    #[test]
+    fn password_is_replaced_with_history() {
+        let key = DatabaseKey::new().with_password("test");
+        let mut db = Database::new();
+        let id = {
+            let mut root = db.root_mut();
+            let mut e = root.add_entry();
+            e.set_unprotected("Title", "Site");
+            e.set_unprotected("UserName", "boris");
+            e.set_protected("Password", "old");
+            e.id()
+        };
+        let mut raw = Zeroizing::new(Vec::new());
+        db.save(&mut *raw, key.clone()).unwrap();
+        let db = Database::parse(&raw, key.clone()).unwrap();
+        let snap = Snapshot { db, raw, sha256: [0; 32], key: key.clone(), fidelity_ok: false };
+        let prepared = prepare_set_password(&snap, &id.to_string(), "new").unwrap();
+        let reread = Database::parse(&prepared.bytes, key).unwrap();
+        let e = reread.entry(id).unwrap();
+        assert_eq!(e.get("Password"), Some("new"));
+        assert_eq!(e.get("UserName"), Some("boris"));
+        let history = e.history.as_ref().unwrap();
+        assert_eq!(history.get_entries().len(), 1);
+        assert_eq!(history.get_entries()[0].get("Password"), Some("old"));
+        assert!(prepare_set_password(&snap, "00000000-0000-0000-0000-000000000000", "new").is_err());
+    }
+
     fn summary(id: &str, title: &str, user: &str, url: &str) -> EntrySummary {
         EntrySummary {
             id: id.into(),
@@ -1047,12 +1139,26 @@ mod tests {
 
     #[test]
     fn benign_differences() {
-        assert!(benign_difference("HeaderHash", 1, b"", true));
-        assert!(!benign_difference("HeaderHash", 1, b"", false));
-        assert!(benign_difference("QualityCheck", 0, b"<QualityCheck>True</QualityCheck>", true));
-        assert!(!benign_difference("QualityCheck", 0, b"<QualityCheck>False</QualityCheck>", true));
-        assert!(!benign_difference("QualityCheck", 3, b"", true));
-        assert!(!benign_difference("CustomData", 1, b"", true));
+        assert!(benign_difference("HeaderHash", 1, 0, b"", b"", true));
+        assert!(!benign_difference("HeaderHash", 1, 0, b"", b"", false));
+        assert!(benign_difference("QualityCheck", 0, 1, b"", b"<QualityCheck>True</QualityCheck>", true));
+        assert!(!benign_difference("QualityCheck", 0, 1, b"", b"<QualityCheck>False</QualityCheck>", true));
+        assert!(!benign_difference("QualityCheck", 3, 0, b"", b"", true));
+        assert!(!benign_difference("CustomData", 1, 0, b"", b"", true));
+    }
+
+    #[test]
+    fn icon_id_dropped_beside_custom_icon_only() {
+        let xml = b"<Root><Group><UUID>g</UUID><IconID>48</IconID>\
+            <Entry><UUID>a</UUID><IconID>0</IconID><CustomIconUUID>x</CustomIconUUID></Entry>\
+            <Entry><UUID>b</UUID><IconID>1</IconID></Entry>\
+            <Entry><UUID>c</UUID><CustomIconUUID>y</CustomIconUUID></Entry>\
+            <Entry><UUID>d</UUID><IconID>2</IconID><CustomIconUUID></CustomIconUUID></Entry>\
+            </Group></Root>";
+        assert_eq!(icon_ids_beside_custom_icons(xml), 1);
+        assert!(benign_difference("IconID", 4, 3, xml, b"", true));
+        assert!(!benign_difference("IconID", 4, 2, xml, b"", true));
+        assert!(!benign_difference("IconID", 4, 5, xml, b"", true));
     }
 
     #[test]
