@@ -39,6 +39,17 @@ no import, no second vault, and changes made elsewhere (KeePassXC, KeePassDX…)
 
 ## Installation
 
+### With Harpoon
+
+[Harpoon](https://github.com/JuhaniLehtimaeki/Harpoon) installs the package from the GitHub releases and
+keeps it up to date. Scan this QR code with Harpoon, or add `https://github.com/solboki/keepass-kbd`:
+
+<a href="harpoon://add?url=https%3A%2F%2Fgithub.com%2Fsolboki%2Fkeepass-kbd"><img src="assets/harpoon-qr.svg" alt="QR code: add keepass-kbd to Harpoon" width="200"></a>
+
+Then open *Settings › Text input › KeePass Keyboard* and choose your `.kdbx` file (step 3 below).
+
+### Manually
+
 1. Download `keepass-kbd-<version>-1.<arch>.rpm` (`aarch64`, `armv7hl` or `i486`; `uname -m` tells which: `armv7l` → `armv7hl`, `i686` → `i486`) from the [Releases](https://github.com/solboki/keepass-kbd/releases) page.
 2. Install it, either by opening the file from the *Downloads* / *File browser* (allow untrusted software in *Settings › Untrusted software*), or in a terminal:
    ```sh
