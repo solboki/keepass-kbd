@@ -5,7 +5,7 @@ description = "KeePass password keyboard for Sailfish OS: fill, generate and sav
 license = "GPL-3.0-or-later"
 repository = "https://github.com/solboki/keepass-kbd"
 readme = "README.md"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 
 [dependencies]
@@ -61,6 +61,11 @@ assets = [
     { source = "target/rpm-stage/settings-keepass-kbd*.qm", dest = "/usr/share/translations/", mode = "644" },
     { source = "assets/keepass-kbd-256.png", dest = "/usr/share/keepass-kbd/keepass-kbd.png", mode = "644" },
     { source = "assets/keepass-kbd-86.png", dest = "/usr/share/icons/hicolor/86x86/apps/keepass-kbd.png", mode = "644" },
+    { source = "assets/keepass-kbd-108.png", dest = "/usr/share/icons/hicolor/108x108/apps/keepass-kbd.png", mode = "644" },
+    { source = "assets/keepass-kbd-128.png", dest = "/usr/share/icons/hicolor/128x128/apps/keepass-kbd.png", mode = "644" },
+    { source = "assets/keepass-kbd-172.png", dest = "/usr/share/icons/hicolor/172x172/apps/keepass-kbd.png", mode = "644" },
+    { source = "assets/keepass-kbd-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/keepass-kbd.png", mode = "644" },
+    { source = "dist/keepass-kbd.desktop", dest = "/usr/share/applications/keepass-kbd.desktop", mode = "644" },
     { source = "dist/rpm/keepass-kbd.service", dest = "/usr/lib/systemd/user/keepass-kbd.service", mode = "644" },
     { source = "dist/rpm/org.keepasskbd.Daemon.service", dest = "/usr/share/dbus-1/services/org.keepasskbd.Daemon.service", mode = "644" },
     { source = "dist/uninstall/uninstall", dest = "/usr/libexec/keepass-kbd/uninstall", mode = "755" },

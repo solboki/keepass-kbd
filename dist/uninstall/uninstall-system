@@ -21,7 +21,7 @@ rm -rf /usr/share/jolla-settings/pages/keepass-kbd
 rm -f /usr/share/jolla-settings/entries/keepass-kbd.json
 rm -f /usr/share/translations/settings-keepass-kbd*.qm
 rm -rf /usr/share/keepass-kbd
-rm -f /usr/share/icons/hicolor/86x86/apps/keepass-kbd.png
+rm -f /usr/share/icons/hicolor/*/apps/keepass-kbd.png /usr/share/applications/keepass-kbd.desktop
 rm -f /usr/share/polkit-1/actions/org.keepasskbd.policy /usr/share/polkit-1/rules.d/49-keepass-kbd.rules
 rm -f /usr/bin/keepass-kbd /usr/lib/systemd/user/keepass-kbd.service /usr/share/dbus-1/services/org.keepasskbd.Daemon.service
 rm -rf /usr/libexec/keepass-kbd

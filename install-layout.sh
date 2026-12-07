@@ -24,7 +24,11 @@ install -D -m 755 "$SRC/dist/uninstall/uninstall-system" /usr/libexec/keepass-kb
 install -D -m 644 "$SRC/dist/polkit/org.keepasskbd.policy" /usr/share/polkit-1/actions/org.keepasskbd.policy
 sed "s/@USER@/$OWNER/" "$SRC/dist/polkit/49-keepass-kbd.rules" > /usr/share/polkit-1/rules.d/49-keepass-kbd.rules
 chmod 644 /usr/share/polkit-1/rules.d/49-keepass-kbd.rules
-install -D -m 644 "$SRC/assets/keepass-kbd-86.png" /usr/share/icons/hicolor/86x86/apps/keepass-kbd.png
+# Icône et entrée .desktop masquée (nom et icône du paquet dans Harpoon).
+for n in 86 108 128 172 256; do
+    install -D -m 644 "$SRC/assets/keepass-kbd-$n.png" "/usr/share/icons/hicolor/${n}x$n/apps/keepass-kbd.png"
+done
+install -D -m 644 "$SRC/dist/keepass-kbd.desktop" /usr/share/applications/keepass-kbd.desktop
 # Touche KeePass dans le pavé numérique du clavier Jolla, remise à chaque démarrage.
 install -D -m 755 "$SRC/dist/numpad/numpad-patch" /usr/libexec/keepass-kbd/numpad-patch
 install -D -m 644 "$SRC/dist/numpad/keepass-kbd-numpad.service" /usr/lib/systemd/system/keepass-kbd-numpad.service

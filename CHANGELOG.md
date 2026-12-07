@@ -6,6 +6,14 @@ after listing the changes under “Unreleased”.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+### Added
+- The package now ships a hidden launcher entry (`keepass-kbd.desktop`, `NoDisplay=true`) and its
+  icon in the standard sizes, so that stores such as Harpoon show the icon. Nothing appears on
+  the home screen.
+### Changed
+- New icon.
+
 ## [1.2.0] - 2026-12-06
 ### Added
 - Password change on a site: when the site already has an entry, the save form offers

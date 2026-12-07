@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KeePass Keyboard
+Name[fr]=Clavier KeePass
+Icon=keepass-kbd
+Exec=/bin/true
+NoDisplay=true
+# Not launchable (the keyboard has no app of its own): this entry only gives
+# the package a name and an icon for stores such as Harpoon.
